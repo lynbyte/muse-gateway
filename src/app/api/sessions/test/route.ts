@@ -13,7 +13,9 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await testSessionOnline(session.cookies);
-    updateSessionTest(session.id, !!result.valid);
+    if (result.valid || (result.status > 0 && result.status !== 408)) {
+      updateSessionTest(session.id, !!result.valid);
+    }
     return NextResponse.json({
       id: session.id,
       valid: !!result.valid,

@@ -164,6 +164,8 @@ class MusePoolService {
           this.resetAccount(s.id);
           updateSessionTest(s.id, true);
           console.log(`[MusePool] auto-heal: "${s.name}" sống lại — trả về pool`);
+        } else if (res.status === 0 || res.status === 408) {
+          console.log(`[MusePool] auto-heal: "${s.name}" lỗi kết nối (${res.message}) — giữ nguyên trạng thái`);
         } else {
           updateSessionTest(s.id, false);
           if (st.cooldownReason !== 'auth') {
@@ -695,6 +697,10 @@ class MusePoolService {
       const res = await testSessionOnline(acc.cookies);
       if (res.valid) {
         console.log(`[MusePool] "${acc.name}" lỗi giống hết đăng nhập nhưng session vẫn sống — giữ trong pool`);
+        return;
+      }
+      if (res.status === 0 || res.status === 408) {
+        console.log(`[MusePool] "${acc.name}" không kiểm tra được session (${res.message}) — giữ trong pool`);
         return;
       }
       const st = this.statsFor(acc.id);

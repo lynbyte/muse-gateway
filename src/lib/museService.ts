@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import https from 'https';
+import tls from 'tls';
 import puppeteer from 'puppeteer-core';
 import { spawnSync } from 'child_process';
 import { readJsonFile, writeJsonAtomic } from './safeJson';
@@ -131,13 +132,36 @@ export function formatCookiesForPuppeteer(cookieMap: CookieMap): any[] {
   return cookies;
 }
 
+let cachedTrustedCAs: string[] | null | undefined;
+
+/** Combine Node's default CAs with the OS system CA store (Node 22.15+/24+)
+ *  so HTTPS-inspecting antivirus/proxy tools trusted by Windows/Chrome
+ *  don't fail Node's `https.request` with SELF_SIGNED_CERT_IN_CHAIN. */
+function getTrustedCAs(): string[] | undefined {
+  if (cachedTrustedCAs !== undefined) return cachedTrustedCAs ?? undefined;
+  try {
+    const getCAs = (tls as unknown as {
+      getCACertificates?: (type?: 'default' | 'system' | 'bundled' | 'extra') => string[];
+    }).getCACertificates;
+    if (typeof getCAs === 'function') {
+      const combined = [...getCAs('default'), ...getCAs('system')];
+      cachedTrustedCAs = combined.length > 0 ? combined : null;
+      return cachedTrustedCAs ?? undefined;
+    }
+  } catch {}
+  cachedTrustedCAs = null;
+  return undefined;
+}
+
 // Test session online
 export function testSessionOnline(cookieHeader: string): Promise<SessionTestResult> {
+  const ca = getTrustedCAs();
   return new Promise((resolve) => {
     const req = https.request({
       hostname: 'muse.ai',
       path: '/api/session',
       method: 'GET',
+      ...(ca ? { ca } : {}),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
         'Cookie': cookieHeader,

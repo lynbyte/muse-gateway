@@ -1608,13 +1608,6 @@ class MuseDriverService {
           const isMediaAttachment = (el: Element): boolean =>
             !!el.closest(ATTACHMENT) ||
             !!fileNameOf(el) ||
-            (el instanceof HTMLVideoElement &&
-              (/^blob:/i.test(el.src || el.currentSrc || '') ||
-                el.duration > 0 ||
-                !!el.querySelector('source[src^="blob:"]'))) ||
-            (el instanceof HTMLSourceElement &&
-              el.parentElement instanceof HTMLVideoElement &&
-              /^blob:/i.test(el.src || '')) ||
             (el instanceof HTMLAnchorElement &&
               (el.hasAttribute('download') ||
                 /\.(mp4|webm|mov|mkv|m3u8|png|jpe?g|webp|gif|mp3|wav|zip)(\?|#|$)/i.test(el.href)));
@@ -1638,12 +1631,24 @@ class MuseDriverService {
             // let the attachment-marker gate reject chrome like the avatar.
             return !!(lca && lca.contains(el));
           };
-          const mediaEls = document.querySelectorAll(
+          const mediaEls = Array.from(document.querySelectorAll(
             'video, source, img, a[href], [data-hatch-video-src], [data-hatch-image-src], [data-hatch-audio-src]'
-          );
+          ));
+          // Muse renders a 480x480 mascot <video> while generating, before any
+          // real video attachment card (.mp4 / hatch-video-wrapper) exists.
+          // Only fall back to unwrapped <video> elements at/after a real video
+          // card marker in the reply region so we never grab the loading mascot.
+          const videoCardMarker = mediaEls.find((el) => {
+            if (!inReplyRegion(el)) return false;
+            const name = fileNameOf(el);
+            return (
+              !!el.closest('[data-hatch-video-wrapper], [data-hatch-video-src]') ||
+              (!!name && /\.(mp4|webm|mov)$/i.test(name))
+            );
+          });
           // Debug: ALL candidate media elements (even out-of-scope) so we can
           // see why something like the side-panel avatar leaked in.
-          for (const el of Array.from(mediaEls)) {
+          for (const el of mediaEls) {
             const name = fileNameOf(el);
             const attrSrc =
               el.getAttribute('data-hatch-video-src') ||
@@ -1670,7 +1675,14 @@ class MuseDriverService {
                 cls: String(el.className).slice(0, 36),
               });
             }
-            if (!inReplyRegion(el) || !isMediaAttachment(el)) continue;
+            const isUnwrappedVideoAfterCard =
+              !!videoCardMarker &&
+              (el instanceof HTMLVideoElement ||
+                (el instanceof HTMLSourceElement && el.parentElement instanceof HTMLVideoElement)) &&
+              (videoCardMarker === el ||
+                videoCardMarker.contains(el) ||
+                !!(videoCardMarker.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+            if (!inReplyRegion(el) || (!isMediaAttachment(el) && !isUnwrappedVideoAfterCard)) continue;
             // A <video> with no duration is still rendering/loading.
             if (el instanceof HTMLVideoElement && !(el.duration > 0)) busy = true;
             if (attrSrc) {

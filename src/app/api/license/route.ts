@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
 
     if (body.action === 'verify') {
-      const r = licenseService.verify();
       const online = onlineEnabled() ? await refreshOnline() : null;
+      const r = licenseService.verify();
       return NextResponse.json({ ok: r.ok, reason: r.reason, ...r.view, onlineOk: online?.ok, onlineReason: online?.reason });
     }
 

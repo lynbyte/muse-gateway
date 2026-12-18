@@ -74,10 +74,11 @@ function readLic(): any {
   return raw && typeof raw === 'object' && raw.licenseKey ? raw : null;
 }
 
-function writeOnline(v: string, s: string): void {
+function writeOnline(v: string, s: string, expiresAt?: string): void {
   const lic = readLic();
   if (!lic) return;
   lic.online = { v, s, at: Date.now() } satisfies OnlineVerdict;
+  if (typeof expiresAt === 'string') lic.expiresAt = expiresAt;
   try {
     fs.mkdirSync(path.dirname(LICENSE_FILE), { recursive: true });
     writeJsonAtomic(LICENSE_FILE, lic);
@@ -139,7 +140,9 @@ async function fetchVerdict(
       // Never let it overwrite a still-valid ok verdict — real revocations
       // (revoked/deleted/expired) carry distinct reasons and still overwrite.
       const lagDeny = body?.ok === false && body?.reason === 'key_not_activated' && onlineOk(key).ok;
-      if (body?.v && body?.s && !lagDeny) writeOnline(body.v, body.s); // store signed verdicts AND denials
+      if (body?.v && body?.s && !lagDeny) {
+        writeOnline(body.v, body.s, body?.ok === true && typeof body?.expiresAt === 'string' ? body.expiresAt : undefined); // store signed verdicts AND denials
+      }
       if (!body?.ok) return { ok: false, reason: String(body?.reason || `http_${res.status}`) };
       return { ok: true, reason: 'ok' };
     }

@@ -152,7 +152,7 @@ export interface KeyCheck {
 }
 
 /** Cryptographically verify a key against this machine. */
-export function checkKey(key: string): KeyCheck {
+export function checkKey(key: string, opts?: { ignoreExpiry?: boolean }): KeyCheck {
   const fail = (reason: string): KeyCheck => ({ ok: false, reason, email: '', expiresAtMs: 0, hwidBound: '' });
   const parts = String(key || '').trim().split('.');
   if (parts.length !== 3 || parts[0] !== KEY_PREFIX) {
@@ -172,7 +172,7 @@ export function checkKey(key: string): KeyCheck {
   if (product !== 'muse') return fail(`Key này dành cho sản phẩm "${product}", không phải Muse`);
 
   const expiresAtMs = Number(p.x || 0);
-  if (expiresAtMs > 0 && expiresAtMs < Date.now()) return fail('License đã hết hạn');
+  if (!opts?.ignoreExpiry && expiresAtMs > 0 && expiresAtMs < Date.now()) return fail('License đã hết hạn');
 
   const hwidBound = String(p.h || '');
   if (hwidBound && !machineIds().includes(hwidBound)) {
@@ -210,7 +210,7 @@ class LicenseService {
   getView(): LicenseView {
     const hwid = computeHwid();
     const lic = readFile();
-    const check = lic ? checkKey(lic.licenseKey) : null;
+    const check = lic ? checkKey(lic.licenseKey, { ignoreExpiry: onlineEnabled() }) : null;
     const expired = !!lic?.expiresAt && Date.parse(lic.expiresAt) < Date.now();
     const valid = !!check?.ok && !expired;
     return {
@@ -236,7 +236,7 @@ class LicenseService {
 
   /** Activate a SIGNED key — verifies signature, expiry and HWID lock first. */
   activate(licenseKey: string): LicenseView {
-    const check = checkKey(licenseKey);
+    const check = checkKey(licenseKey, { ignoreExpiry: onlineEnabled() });
     if (!check.ok) throw new Error(check.reason);
     const lic: LicenseFile = {
       email: check.email,
@@ -255,7 +255,7 @@ class LicenseService {
   verify(): { ok: boolean; reason: string; view: LicenseView } {
     const lic = readFile();
     if (!lic) return { ok: false, reason: 'Chưa kích hoạt license.', view: this.getView() };
-    const check = checkKey(lic.licenseKey);
+    const check = checkKey(lic.licenseKey, { ignoreExpiry: onlineEnabled() });
     let reason = check.reason;
     if (check.ok && lic.expiresAt && Date.parse(lic.expiresAt) < Date.now()) {
       check.ok = false;

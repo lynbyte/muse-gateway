@@ -59,7 +59,10 @@ function licensedNow(): boolean {
     );
     if (!sigOk) return false;
     if (String(payload?.p || 'muse').toLowerCase() !== 'muse') return false;
-    if (Number(payload?.x) > 0 && Date.now() > Number(payload.x)) return false;
+    // Khi onlineEnabled(), hạn sử dụng thực tế nằm ở server (/admin/extend có
+    // thể gia hạn mà không đổi payload.x trong chuỗi key cũ) — onlineOk() đã
+    // kiểm tra verdict Ed25519 từ server.
+    if (!onlineEnabled() && Number(payload?.x) > 0 && Date.now() > Number(payload.x)) return false;
     if (String(payload?.h || '').trim() && !machineIds().includes(String(payload.h))) return false;
     if (lic.expiresAt && Date.parse(lic.expiresAt) < Date.now()) return false;
     // Online re-check: a cached vendor-signed verdict must also be fresh.

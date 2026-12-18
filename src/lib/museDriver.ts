@@ -1608,6 +1608,13 @@ class MuseDriverService {
           const isMediaAttachment = (el: Element): boolean =>
             !!el.closest(ATTACHMENT) ||
             !!fileNameOf(el) ||
+            (el instanceof HTMLVideoElement &&
+              (/^blob:/i.test(el.src || el.currentSrc || '') ||
+                el.duration > 0 ||
+                !!el.querySelector('source[src^="blob:"]'))) ||
+            (el instanceof HTMLSourceElement &&
+              el.parentElement instanceof HTMLVideoElement &&
+              /^blob:/i.test(el.src || '')) ||
             (el instanceof HTMLAnchorElement &&
               (el.hasAttribute('download') ||
                 /\.(mp4|webm|mov|mkv|m3u8|png|jpe?g|webp|gif|mp3|wav|zip)(\?|#|$)/i.test(el.href)));

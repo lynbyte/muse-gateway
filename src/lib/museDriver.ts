@@ -1302,6 +1302,11 @@ class MuseDriverService {
                     return [];
                   }
                 )
+              ).concat(
+                Array.from(document.querySelectorAll('[data-hatch-video-wrapper]')).flatMap((w) => {
+                  const id = w.getAttribute('data-hatch-thread-media');
+                  return id ? [`muse-video:${id}`] : [];
+                })
               )
             );
       }, alreadyPosted);
@@ -1634,18 +1639,6 @@ class MuseDriverService {
           const mediaEls = Array.from(document.querySelectorAll(
             'video, source, img, a[href], [data-hatch-video-src], [data-hatch-image-src], [data-hatch-audio-src]'
           ));
-          // Muse renders a 480x480 mascot <video> while generating, before any
-          // real video attachment card (.mp4 / hatch-video-wrapper) exists.
-          // Only fall back to unwrapped <video> elements at/after a real video
-          // card marker in the reply region so we never grab the loading mascot.
-          const videoCardMarker = mediaEls.find((el) => {
-            if (!inReplyRegion(el)) return false;
-            const name = fileNameOf(el);
-            return (
-              !!el.closest('[data-hatch-video-wrapper], [data-hatch-video-src]') ||
-              (!!name && /\.(mp4|webm|mov)$/i.test(name))
-            );
-          });
           // Debug: ALL candidate media elements (even out-of-scope) so we can
           // see why something like the side-panel avatar leaked in.
           for (const el of mediaEls) {
@@ -1675,14 +1668,7 @@ class MuseDriverService {
                 cls: String(el.className).slice(0, 36),
               });
             }
-            const isUnwrappedVideoAfterCard =
-              !!videoCardMarker &&
-              (el instanceof HTMLVideoElement ||
-                (el instanceof HTMLSourceElement && el.parentElement instanceof HTMLVideoElement)) &&
-              (videoCardMarker === el ||
-                videoCardMarker.contains(el) ||
-                !!(videoCardMarker.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
-            if (!inReplyRegion(el) || (!isMediaAttachment(el) && !isUnwrappedVideoAfterCard)) continue;
+            if (!inReplyRegion(el) || !isMediaAttachment(el)) continue;
             // A <video> with no duration is still rendering/loading.
             if (el instanceof HTMLVideoElement && !(el.duration > 0)) busy = true;
             if (attrSrc) {
@@ -1727,6 +1713,30 @@ class MuseDriverService {
             if (preMedia?.has(src) || media.some((m) => m.src === src)) continue;
             const file = String(audio.path || '').split('/').pop() || 'voice.mp3';
             media.push({ src, name: file, kind: 'audio' });
+          }
+
+          // Video attachment cards can render with data-hatch-video-ready="false"
+          // (only an <img> poster in the chat bubble; the <video> blob: mounts
+          // in a player/lightbox only when clicked). Record by thread-media id
+          // so saveBlobMedia can click it and capture the real video blob:.
+          for (const wrapper of Array.from(document.querySelectorAll('[data-hatch-video-wrapper="true"]'))) {
+            if (!inReplyRegion(wrapper)) continue;
+            if (wrapper.closest('[data-slot="skeleton"]')) continue;
+            const existingVid = wrapper.querySelector('video');
+            if (existingVid && /^(https?:|blob:)/i.test(existingVid.currentSrc || existingVid.src || '')) continue;
+            const id = wrapper.getAttribute('data-hatch-thread-media');
+            if (!id) continue;
+            const src = `muse-video:${id}`;
+            if (preMedia?.has(src) || media.some((m) => m.src === src)) continue;
+            const name = fileNameOf(wrapper) || 'video.mp4';
+            const durText = (wrapper.textContent || '').match(/\b(\d+):(\d{2})\b/);
+            const durSec = durText ? parseInt(durText[1], 10) * 60 + parseInt(durText[2], 10) : undefined;
+            media.push({
+              src,
+              name,
+              kind: 'video',
+              ...(durSec && durSec > 0 ? { durationSec: durSec } : {}),
+            });
           }
 
           // Spinners / progress bars inside the reply region also mean the
@@ -1922,6 +1932,14 @@ class MuseDriverService {
       const blob = await this.playVoiceCard(page, m.src.slice('muse-audio:'.length));
       if (!blob) return null;
       m = { ...m, src: blob };
+    } else if (m.src.startsWith('muse-video:')) {
+      const opened = await this.openVideoCard(page, m.src.slice('muse-video:'.length));
+      if (!opened) return null;
+      m = {
+        ...m,
+        src: opened.src,
+        durationSec: opened.durationSec ?? m.durationSec,
+      };
     }
     // A blob fetch can hang inside a busy page (seen with parallel renders on
     // one account) until puppeteer's 3-minute protocol timeout — bound it and
@@ -1975,7 +1993,52 @@ class MuseDriverService {
     const url = persistMediaFile(fname, bytes);
     console.log('[MuseDriver] saved media:', fname, `(${(data.b64.length * 0.75 / 1024 / 1024).toFixed(1)}MB)`);
     // Videos get their length from the page; audio is measured from the file.
-    return { url, durationSec: ext === '.mp3' ? mp3DurationSec(bytes) : null };
+    return {
+      url,
+      durationSec: ext === '.mp3' ? mp3DurationSec(bytes) : (m.durationSec ?? null),
+    };
+  }
+
+  // Video cards with data-hatch-video-ready="false" only mount their <video>
+  // (inside the card or a lightbox modal) when clicked. Snapshot existing
+  // <video> srcs first so we never confuse the side-panel avatar with the
+  // newly opened video, click the card, grab the new blob:/https: src, and
+  // dismiss the modal.
+  private async openVideoCard(
+    page: Page,
+    threadMediaId: string,
+  ): Promise<{ src: string; durationSec?: number } | null> {
+    const res = await page
+      .evaluate(async (id: string) => {
+        const wrapper = document.querySelector(
+          `[data-hatch-video-wrapper][data-hatch-thread-media="${CSS.escape(id)}"]`,
+        ) as HTMLElement | null;
+        if (!wrapper) return null;
+        const before = new Set(
+          Array.from(document.querySelectorAll('video')).map((v) => v.currentSrc || v.src).filter(Boolean),
+        );
+        wrapper.click();
+        for (let i = 0; i < 120; i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          const vid = Array.from(document.querySelectorAll('video')).find((v) => {
+            const s = v.currentSrc || v.src || '';
+            return /^(blob:|https?:)/i.test(s) && !before.has(s);
+          });
+          if (vid) {
+            const src = vid.currentSrc || vid.src;
+            const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? Math.round(vid.duration * 10) / 10 : undefined;
+            vid.muted = true;
+            vid.pause();
+            return { src, durationSec: dur };
+          }
+        }
+        return null;
+      }, threadMediaId)
+      .catch(() => null);
+    if (res) {
+      await page.keyboard.press('Escape').catch(() => {});
+    }
+    return res;
   }
 
   // A voice card only loads its mp3 when played: press its Play button, wait

@@ -1729,7 +1729,10 @@ class MuseDriverService {
             const src = `muse-video:${id}`;
             if (preMedia?.has(src) || media.some((m) => m.src === src)) continue;
             const name = fileNameOf(wrapper) || 'video.mp4';
-            const durText = (wrapper.textContent || '').match(/\b(\d+):(\d{2})\b/);
+            const durBadge = Array.from(wrapper.querySelectorAll('span'))
+              .map((sp) => (sp.textContent || '').trim())
+              .find((tx) => /^\d+:\d{2}$/.test(tx));
+            const durText = durBadge?.match(/^(\d+):(\d{2})$/);
             const durSec = durText ? parseInt(durText[1], 10) * 60 + parseInt(durText[2], 10) : undefined;
             media.push({
               src,
